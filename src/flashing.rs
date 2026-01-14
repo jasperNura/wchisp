@@ -1,5 +1,5 @@
 //! Chip flashing routine
-use std::time::Duration;
+use std::{io, result, time::Duration, time::Instant};
 
 use anyhow::{Ok, Result};
 use indicatif::ProgressBar;
@@ -11,6 +11,8 @@ use crate::{
     transport::{SerialTransport, UsbTransport},
     Baudrate, Chip, Command, Transport,
 };
+
+const INITIAL_CONNECTION_TIMEOUT_MS: u64 = 10000;
 
 pub struct Flashing<'a> {
     transport: Box<dyn Transport + 'a>,
@@ -34,10 +36,6 @@ impl<'a> Flashing<'a> {
     }
 
     pub fn new_from_transport(mut transport: impl Transport + 'a) -> Result<Self> {
-        let identify = Command::identify(0, 0);
-        let resp = transport.transfer(identify)?;
-        anyhow::ensure!(resp.is_ok(), "identify chip failed");
-
         let chip = Flashing::get_chip(&mut transport)?;
         log::debug!("found chip: {}", chip);
 
@@ -76,20 +74,49 @@ impl<'a> Flashing<'a> {
     pub fn new_from_serial(port: Option<&str>, baudrate: Option<Baudrate>) -> Result<Self> {
         let baudrate = baudrate.unwrap_or_default();
 
-        let transport = match port {
+        let mut transport = match port {
             Some(port) => SerialTransport::open(port, baudrate)?,
             None => SerialTransport::open_any(baudrate)?,
         };
+
+        // Try to identify chip until timeout, this aids applications which might enter the bootloader
+        // from user code, or be using the UART lines for other purposes.
+        let start = Instant::now();
+        loop {
+            let identify = Command::identify(0, 0);
+            match transport.transfer_with_wait(identify, Duration::from_millis(20)) {
+                result::Result::Ok(_resp) => {
+                    break;
+                }
+                Err(err) => {
+                    anyhow::ensure!(
+                        start.elapsed() < Duration::from_millis(INITIAL_CONNECTION_TIMEOUT_MS),
+                        "identify chip failed: timeout"
+                    );
+                    match err.downcast_ref::<io::Error>() {
+                        // supress io timeout error as they're frequent and expected
+                        Some(e) if e.kind() == io::ErrorKind::TimedOut => continue,
+                        _ => {
+                            log::debug!("identify chip failed: {}", err);
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
 
         Self::new_from_transport(transport)
     }
 
     pub fn new_from_usb(device: Option<usize>) -> Result<Self> {
-        let transport = match device {
+        let mut transport = match device {
             Some(device) => UsbTransport::open_nth(device)?,
             None => UsbTransport::open_any()?,
         };
 
+        let identify = Command::identify(0, 0);
+        let resp = transport.transfer(identify)?;
+        anyhow::ensure!(resp.is_ok(), "identify chip failed");
         Self::new_from_transport(transport)
     }
 

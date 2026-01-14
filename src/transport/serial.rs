@@ -119,9 +119,9 @@ impl Transport for SerialTransport {
         Ok(())
     }
 
-    fn recv_raw(&mut self, _timeout: Duration) -> Result<Vec<u8>> {
+    fn recv_raw(&mut self, timeout: Duration) -> Result<Vec<u8>> {
         // Ignore the custom timeout
-        // self.serial_port.set_timeout(timeout)?;
+        self.serial_port.set_timeout(timeout)?;
 
         // Read the serial header and validate.
         let mut head_buf = [0u8; 2];
