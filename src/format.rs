@@ -16,21 +16,24 @@ pub enum FirmwareFormat {
     Binary,
 }
 
-pub fn read_firmware_from_file<P: AsRef<Path>>(path: P) -> Result<Vec<u8>> {
+pub fn read_firmware_from_file<P: AsRef<Path>>(path: P) -> Result<(u32, Vec<u8>)> {
     let p = path.as_ref();
     let raw = std::fs::read(p)?;
 
     let format = guess_format(p, &raw);
     log::info!("Read {} as {:?} format", p.display(), format);
     match format {
-        FirmwareFormat::PlainHex => Ok(hex::decode(
-            raw.into_iter()
-                .filter(|&c| c != b'\r' || c != b'\n')
-                .collect::<Vec<u8>>(),
-        )?),
+        FirmwareFormat::PlainHex => Ok((
+            0x00,
+            hex::decode(
+                raw.into_iter()
+                    .filter(|&c| c != b'\r' || c != b'\n')
+                    .collect::<Vec<u8>>(),
+            )?,
+        )),
         FirmwareFormat::IntelHex => Ok(read_ihex(str::from_utf8(&raw)?)?),
         FirmwareFormat::ELF => Ok(objcopy_binary(&raw)?),
-        FirmwareFormat::Binary => Ok(raw),
+        FirmwareFormat::Binary => Ok((0x00, raw)),
     }
 }
 
@@ -67,7 +70,7 @@ pub fn read_hex(data: &str) -> Result<Vec<u8>> {
     Ok(hex::decode(data)?)
 }
 
-pub fn read_ihex(data: &str) -> Result<Vec<u8>> {
+pub fn read_ihex(data: &str) -> Result<(u32, Vec<u8>)> {
     use ihex::Record;
 
     let mut base_address = 0;
@@ -97,7 +100,7 @@ pub fn read_ihex(data: &str) -> Result<Vec<u8>> {
 }
 
 /// Simulates `objcopy -O binary`.
-pub fn objcopy_binary(elf_data: &[u8]) -> Result<Vec<u8>> {
+pub fn objcopy_binary(elf_data: &[u8]) -> Result<(u32, Vec<u8>)> {
     let file_kind = object::FileKind::parse(elf_data)?;
 
     match file_kind {
@@ -170,10 +173,14 @@ pub fn objcopy_binary(elf_data: &[u8]) -> Result<Vec<u8>> {
     merge_sections(sections)
 }
 
-fn merge_sections(mut sections: Vec<(u32, Cow<[u8]>)>) -> Result<Vec<u8>> {
+fn merge_sections(mut sections: Vec<(u32, Cow<[u8]>)>) -> Result<(u32, Vec<u8>)> {
     sections.sort(); // order by start address
 
     let start_address = sections.first().unwrap().0;
+    anyhow::ensure!(
+        start_address % 1024 == 0,
+        "start address is not aligned to sector boundary"
+    );
     let end_address = sections.last().unwrap().0 + sections.last().unwrap().1.len() as u32;
 
     let total_size = end_address - start_address;
@@ -185,5 +192,5 @@ fn merge_sections(mut sections: Vec<(u32, Cow<[u8]>)>) -> Result<Vec<u8>> {
         let sect_end = (addr - start_address) as usize + sect.len();
         binary[sect_start..sect_end].copy_from_slice(&sect);
     }
-    Ok(binary)
+    Ok((start_address, binary))
 }

@@ -234,14 +234,22 @@ fn main() -> Result<()> {
 
             flashing.dump_info()?;
 
-            let mut binary = wchisp::format::read_firmware_from_file(path)?;
+            let (start_address, mut binary) = wchisp::format::read_firmware_from_file(path)?;
             extend_firmware_to_sector_boundary(&mut binary);
-            log::info!("Firmware size: {}", binary.len());
+            log::info!(
+                "Firmware size: {} Start address: {}",
+                binary.len(),
+                start_address
+            );
 
             if *no_erase {
                 log::warn!("Skipping erase");
             } else {
                 log::info!("Erasing...");
+                anyhow::ensure!(
+                    start_address == 0,
+                    "Erasing with non-zero start address is not supported"
+                );
                 let sectors = binary.len() / SECTOR_SIZE + 1;
                 flashing.erase_code(sectors as u32)?;
 
@@ -250,14 +258,14 @@ fn main() -> Result<()> {
             }
 
             log::info!("Writing to code flash...");
-            flashing.flash(&binary)?;
+            flashing.flash(start_address, &binary)?;
             sleep(Duration::from_millis(500));
 
             if *no_verify {
                 log::warn!("Skipping verify");
             } else {
                 log::info!("Verifying...");
-                flashing.verify(&binary)?;
+                flashing.verify(start_address, &binary)?;
                 log::info!("Verify OK");
             }
 
@@ -271,11 +279,11 @@ fn main() -> Result<()> {
         Some(Commands::Verify { path }) => {
             let mut flashing = get_flashing(&cli)?;
 
-            let mut binary = wchisp::format::read_firmware_from_file(path)?;
+            let (start_address, mut binary) = wchisp::format::read_firmware_from_file(path)?;
             extend_firmware_to_sector_boundary(&mut binary);
             log::info!("Firmware size: {}", binary.len());
             log::info!("Verifying...");
-            flashing.verify(&binary)?;
+            flashing.verify(start_address, &binary)?;
             log::info!("Verify OK");
         }
         Some(Commands::Eeprom { command }) => {

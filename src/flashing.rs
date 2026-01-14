@@ -205,7 +205,7 @@ impl<'a> Flashing<'a> {
 
     // unprotect -> erase -> flash -> verify -> reset
     /// Program the code flash.
-    pub fn flash(&mut self, raw: &[u8]) -> Result<()> {
+    pub fn flash(&mut self, start_address: u32, raw: &[u8]) -> Result<()> {
         let key = self.xor_key();
         let key_checksum = key.iter().fold(0_u8, |acc, &x| acc.overflowing_add(x).0);
 
@@ -216,7 +216,7 @@ impl<'a> Flashing<'a> {
         anyhow::ensure!(resp.payload()[0] == key_checksum, "isp_key checksum failed");
 
         const CHUNK: usize = 56;
-        let mut address = 0x0;
+        let mut address = start_address;
 
         let bar = ProgressBar::new(raw.len() as _);
         for ch in raw.chunks(CHUNK) {
@@ -259,7 +259,7 @@ impl<'a> Flashing<'a> {
         Ok(())
     }
 
-    pub fn verify(&mut self, raw: &[u8]) -> Result<()> {
+    pub fn verify(&mut self, start_address: u32, raw: &[u8]) -> Result<()> {
         let key = self.xor_key();
         let key_checksum = key.iter().fold(0_u8, |acc, &x| acc.overflowing_add(x).0);
         // NOTE: use all-zero key seed for now.
@@ -269,7 +269,7 @@ impl<'a> Flashing<'a> {
         anyhow::ensure!(resp.payload()[0] == key_checksum, "isp_key checksum failed");
 
         const CHUNK: usize = 56;
-        let mut address = 0x0;
+        let mut address = start_address;
         let bar = ProgressBar::new(raw.len() as _);
         for ch in raw.chunks(CHUNK) {
             self.verify_chunk(address, ch, key)?;
@@ -428,6 +428,7 @@ impl<'a> Flashing<'a> {
             .transport
             .transfer_with_wait(cmd, Duration::from_millis(300))?;
         anyhow::ensure!(resp.is_ok(), "program 0x{:08x} failed", address);
+        anyhow::ensure!(resp.payload()[0] == 0x00, "Flash failed");
         Ok(())
     }
 
